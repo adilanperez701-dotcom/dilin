@@ -35,33 +35,39 @@ def get_df(query, params=()):
     with sqlite3.connect(DB_NAME) as conn:
         return pd.read_sql_query(query, conn, params=params)
 
-# --- FUNCIÓN PARA CARGAR 50 DATOS DE PRUEBA ---
-def cargar_50_datos():
-    productos = ["Bra Push Up", "Panty Clásico", "Faja Reductora", "Pijama Seda", "Baby Doll", "Bra Deportivo", "Body Encaje"]
-    modelos = ["MOD-101", "MOD-202", "MOD-303", "MOD-404", "MOD-505", "MOD-606", "MOD-707", "MOD-808"]
-    colores = ["Negro", "Blanco", "Nude", "Rojo", "Azul Marino", "Rosa Pastel"]
-    tallas = ["CH", "M", "G", "XG", "32B", "34B", "36B", "38B"]
+# --- GENERADOR DE 50 DATOS ÚNICOS ---
+def cargar_50_datos_unicos():
+    prods_base = [
+        ("Bra Push Up", "BR-"), ("Panty Encaje", "PT-"), ("Faja Galibo", "FJ-"), 
+        ("Pijama Algodón", "PJ-"), ("Baby Doll", "BD-"), ("Deportivo", "SP-"), 
+        ("Body Control", "BY-"), ("Bralette", "BL-")
+    ]
+    colores = ["Negro", "Blanco", "Nude", "Rojo", "Azul", "Rosa", "Vino", "Gris", "Beige", "Lila"]
+    tallas = ["CH", "M", "G", "XG", "32B", "34B", "36B", "38B", "34C", "36C"]
 
-    datos_inventario = []
-    while len(datos_inventario) < 50:
-        prod = random.choice(productos)
-        mod = random.choice(modelos)
-        col = random.choice(colores)
-        tal = random.choice(tallas)
+    datos_nuevos = []
+    intentos = 0
+    
+    while len(datos_nuevos) < 50 and intentos < 1000:
+        tipo, prefijo = random.choice(prods_base)
+        modelo = f"{prefijo}{random.randint(100, 999)}"
+        color = random.choice(colores)
+        talla = random.choice(tallas)
         
-        # Evitar duplicados
-        if not any(x[1] == mod and x[2] == col and x[3] == tal for x in datos_inventario):
-            stock = random.randint(5, 30)
-            p_compra = round(random.uniform(100.0, 350.0), 2)
-            p_venta = round(p_compra * 1.6, 2)
-            datos_inventario.append((prod, mod, col, tal, stock, p_compra, p_venta, ""))
+        # Validar que esta combinación exacta no exista ya en la lista temporal
+        if not any(x[1] == modelo and x[2] == color and x[3] == talla for x in datos_nuevos):
+            stock = random.randint(3, 25)
+            p_compra = round(random.uniform(80.0, 450.0), 2)
+            p_venta = round(p_compra * 1.7, 2) # Margen del 70%
+            datos_nuevos.append((tipo, modelo, color, talla, stock, p_compra, p_venta, ""))
+        intentos += 1
 
     with sqlite3.connect(DB_NAME) as conn:
         cursor = conn.cursor()
-        cursor.executemany('INSERT OR REPLACE INTO inventario VALUES (?,?,?,?,?,?,?,?)', datos_inventario)
+        cursor.executemany('INSERT OR REPLACE INTO inventario VALUES (?,?,?,?,?,?,?,?)', datos_nuevos)
         conn.commit()
 
-# --- FUNCIÓN DE IMPRESIÓN ---
+# --- MOTOR DE IMPRESIÓN ---
 def ejecutar_impresion(html_content):
     unique_id = str(uuid.uuid4())[:8]
     component_script = f"""
@@ -89,14 +95,12 @@ def generar_ticket_html(titulo, id_doc, items, total, cliente=None):
         <hr>
         <p style="font-size:11px;"><b>{titulo}</b>: #{id_doc}<br><b>Fecha:</b> {fecha}</p>
         {f'<p style="font-size:11px;"><b>Cliente:</b> {cliente}</p>' if cliente else ''}
-        <table style="width:100%; font-size:10px;">
-            {rows}
-        </table>
+        <table style="width:100%; font-size:10px;">{rows}</table>
         <hr><h3 align="right">TOTAL: ${total:,.2f}</h3>
     </div>
     """
 
-# --- INICIALIZACIÓN ---
+# --- APP PRINCIPAL ---
 st.set_page_config(page_title="Ilusion Pro V14", layout="wide")
 init_db()
 
@@ -112,15 +116,14 @@ if st.session_state.ticket_a_imprimir:
     ejecutar_impresion(st.session_state.ticket_a_imprimir)
     st.session_state.ticket_a_imprimir = None
 
-# --- LÓGICA DE SECCIONES ---
-
+# --- SECCIONES ---
 if choice == "📦 Inventario":
     st.header("Inventario de Prendas")
     df_inv = get_df("SELECT * FROM inventario")
     if df_inv.empty:
-        st.warning("El inventario está vacío.")
-        if st.button("✨ Cargar 50 datos de prueba"):
-            cargar_50_datos()
+        st.warning("Inventario vacío.")
+        if st.button("🚀 Cargar 50 Artículos Diferentes"):
+            cargar_50_datos_unicos()
             st.rerun()
     else:
         st.dataframe(df_inv, use_container_width=True)
@@ -128,7 +131,6 @@ if choice == "📦 Inventario":
 elif choice == "🛒 Punto de Venta":
     st.header("Nueva Operación")
     df_inv = get_df("SELECT * FROM inventario WHERE stock > 0")
-    
     if not df_inv.empty:
         c1, c2 = st.columns([1, 1])
         with c1:
@@ -142,112 +144,56 @@ elif choice == "🛒 Punto de Venta":
             st.info(f"Stock: {item['stock']} | Precio: ${item['p_venta']:,.2f}")
             cant = st.number_input("Cantidad", 1, int(item['stock']))
             
-            if st.button("➕ Agregar al Carrito", use_container_width=True):
+            if st.button("➕ Agregar", use_container_width=True):
                 st.session_state.carrito.append({
                     'producto': item['producto'], 'modelo': item['modelo'], 'color': item['color'],
                     'talla': item['talla'], 'cantidad': int(cant), 'precio': float(item['p_venta']), 'subtotal': float(item['p_venta']*cant)
                 })
                 st.rerun()
-            
-            if st.button("🗑️ Limpiar Todo", type="secondary", use_container_width=True):
+            if st.button("🗑️ Limpiar Todo"):
                 st.session_state.carrito = []
                 st.rerun()
 
         with c2:
             if st.session_state.carrito:
-                st.subheader("Resumen de Venta")
+                st.subheader("Carrito")
                 st.table(pd.DataFrame(st.session_state.carrito)[['modelo', 'talla', 'cantidad', 'subtotal']])
                 total_v = sum(i['subtotal'] for i in st.session_state.carrito)
-                if st.button(f"✅ Finalizar e Imprimir (${total_v:,.2f})", type="primary", use_container_width=True):
+                if st.button(f"✅ Cobrar ${total_v:,.2f}", type="primary", use_container_width=True):
                     t_id = str(uuid.uuid4())[:8].upper()
-                    now = datetime.now()
                     for i in st.session_state.carrito:
                         run_query("INSERT INTO ventas VALUES (?,?,?,?,?,?,?,?,?,?,?)", 
-                                  (t_id, now.strftime("%Y-%m-%d"), now.strftime("%H:%M"), i['producto'], i['modelo'], i['color'], i['talla'], i['cantidad'], i['precio'], i['subtotal'], "COMPLETADA"))
+                                  (t_id, datetime.now().strftime("%Y-%m-%d"), datetime.now().strftime("%H:%M"), i['producto'], i['modelo'], i['color'], i['talla'], i['cantidad'], i['precio'], i['subtotal'], "COMPLETADA"))
                         run_query("UPDATE inventario SET stock = stock - ? WHERE modelo=? AND color=? AND talla=?", (i['cantidad'], i['modelo'], i['color'], i['talla']))
                     st.session_state.ticket_a_imprimir = generar_ticket_html("TICKET VENTA", t_id, st.session_state.carrito, total_v)
                     st.session_state.carrito = []
                     st.rerun()
-    else:
-        st.error("No hay stock disponible en el inventario.")
-
-elif choice == "📝 Apartados":
-    st.header("Control de Apartados")
-    df_inv = get_df("SELECT * FROM inventario WHERE stock > 0")
-    if not df_inv.empty:
-        with st.form("ap_f"):
-            cli = st.text_input("Nombre de la Clienta")
-            df_inv['lbl'] = df_inv['modelo'] + " | " + df_inv['color'] + " (" + df_inv['talla'] + ")"
-            sel = st.selectbox("Prenda", df_inv['lbl'])
-            cnt = st.number_input("Cant", 1)
-            if st.form_submit_button("Guardar Apartado"):
-                r = df_inv[df_inv['lbl'] == sel].iloc[0]
-                ap_id = "AP-" + str(uuid.uuid4())[:4].upper()
-                run_query("INSERT INTO apartados VALUES (?,?,?,?,?,?,?,?,?)", (ap_id, cli, datetime.now().strftime("%Y-%m-%d"), r['producto'], r['modelo'], r['color'], r['talla'], cnt, "ACTIVO"))
-                run_query("UPDATE inventario SET stock = stock - ? WHERE modelo=? AND color=? AND talla=?", (cnt, r['modelo'], r['color'], r['talla']))
-                st.session_state.ticket_a_imprimir = generar_ticket_html("VALE APARTADO", ap_id, [{'modelo': r['modelo'], 'cantidad': cnt, 'subtotal': r['p_venta']*cnt}], r['p_venta']*cnt, cliente=cli)
-                st.rerun()
-    else:
-        st.info("No hay productos disponibles para apartar.")
+    else: st.error("Sin stock disponible.")
 
 elif choice == "📊 Corte de Caja":
-    st.header("Corte de Caja y Utilidades")
-    periodo = st.radio("Seleccione Periodo:", ["Hoy", "Esta Semana", "Este Mes"], horizontal=True)
-    hoy = datetime.now()
-    if periodo == "Hoy": f_inicio = hoy.strftime("%Y-%m-%d")
-    elif periodo == "Esta Semana": f_inicio = (hoy - timedelta(days=hoy.weekday())).strftime("%Y-%m-%d")
-    else: f_inicio = hoy.strftime("%Y-%m-01")
-    
-    query_corte = """
-        SELECT v.*, i.p_compra 
-        FROM ventas v 
-        LEFT JOIN inventario i ON v.modelo = i.modelo AND v.color = i.color AND v.talla = i.talla
-        WHERE v.fecha >= ? AND v.estado = 'COMPLETADA'
-    """
-    df_corte = get_df(query_corte, (f_inicio,))
-    
+    st.header("Análisis de Ventas")
+    df_corte = get_df("""SELECT v.*, i.p_compra FROM ventas v 
+                         LEFT JOIN inventario i ON v.modelo = i.modelo AND v.color = i.color AND v.talla = i.talla 
+                         WHERE v.estado = 'COMPLETADA'""")
     if not df_corte.empty:
-        total_ventas = df_corte['total'].sum()
-        total_costos = (df_corte['cantidad'] * df_corte['p_compra']).sum()
-        utilidad = total_ventas - total_costos
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Ingresos", f"${total_ventas:,.2f}")
-        m2.metric("Costos", f"${total_costos:,.2f}")
-        m3.metric("Utilidad", f"${utilidad:,.2f}")
+        total_v = df_corte['total'].sum()
+        total_c = (df_corte['cantidad'] * df_corte['p_compra']).sum()
+        st.columns(3)[0].metric("Ventas Totales", f"${total_v:,.2f}")
+        st.columns(3)[1].metric("Costo Mercancía", f"${total_c:,.2f}")
+        st.columns(3)[2].metric("Utilidad Bruta", f"${total_v - total_c:,.2f}")
         st.dataframe(df_corte, use_container_width=True)
-    else:
-        st.info("Sin ventas en este periodo.")
-
-elif choice == "📉 Historial":
-    st.header("Historial de Operaciones")
-    st.subheader("Ventas")
-    st.dataframe(get_df("SELECT * FROM ventas"), use_container_width=True)
-    st.subheader("Apartados")
-    st.dataframe(get_df("SELECT * FROM apartados"), use_container_width=True)
+    else: st.info("No hay ventas registradas.")
 
 elif choice == "🛠 Admin":
-    st.header("Administración de Inventario")
-    with st.form("adm"):
-        c1, c2, c3, c4 = st.columns(4)
-        p = c1.text_input("Producto (ej. Bra)")
-        m = c2.text_input("Modelo (ej. MOD-01)")
-        col = c3.text_input("Color")
-        t = c4.text_input("Talla")
-        s = st.number_input("Stock inicial", 0)
-        pc = st.number_input("Costo Unitario", 0.0)
-        pv = st.number_input("Precio Venta", 0.0)
-        if st.form_submit_button("Guardar en Inventario"):
-            if p and m:
-                run_query("INSERT OR REPLACE INTO inventario VALUES (?,?,?,?,?,?,?,?)", (p,m,col,t,s,pc,pv,""))
-                st.success("Producto registrado!")
-            else: st.error("Faltan datos.")
-    
-    if st.button("⚠️ Cargar 50 datos demo ahora"):
-        cargar_50_datos()
+    st.header("Herramientas de Control")
+    if st.button("🔥 Borrar Inventario y cargar 50 nuevos"):
+        run_query("DELETE FROM inventario")
+        cargar_50_datos_unicos()
+        st.success("¡Hecho! 50 artículos totalmente nuevos generados.")
         st.rerun()
 
 elif choice == "💾 Respaldos":
     st.header("Respaldos")
     if os.path.exists(DB_NAME):
         with open(DB_NAME, "rb") as f:
-            st.download_button("📥 Descargar Base de Datos", f, f"Backup_Ilusion_{datetime.now().strftime('%Y%m%d')}.db")
+            st.download_button("📥 Descargar Base de Datos", f, f"Ilusion_V14_Backup.db")
